@@ -64,22 +64,8 @@ class EmotionRepository:
         self, end_user_id: str, emotion_type: str | None = None, limit: int = 50
     ) -> list[dict[str, Any]]:
         # Keep grouping by keyword AND normalized emotion, as in the legacy API.
-        query = """
-        MATCH (s:Statement)
-        WHERE s.end_user_id = $end_user_id
-          AND s.emotion_keywords IS NOT NULL AND s.emotion_type IS NOT NULL
-          AND ($emotion_types IS NULL OR s.emotion_type IN $emotion_types)
-        WITH s, CASE s.emotion_type WHEN 'fear' THEN 'anxiety'
-                 WHEN 'surprise' THEN 'neutral' ELSE s.emotion_type END AS emotion_type
-        UNWIND s.emotion_keywords AS keyword
-        WITH keyword, emotion_type, count(*) AS frequency,
-             avg(s.emotion_intensity) AS avg_intensity
-        WHERE keyword IS NOT NULL AND keyword <> ''
-        RETURN keyword, frequency, emotion_type, avg_intensity
-        ORDER BY frequency DESC LIMIT $limit
-        """
         rows = await self.neo4j.read_query(
-            query,
+            EMOTION_WORDCLOUD_QUERY,
             end_user_id=end_user_id,
             emotion_types=self._aliases(emotion_type) if emotion_type else None,
             limit=limit,
@@ -95,15 +81,7 @@ class EmotionRepository:
         # Health uses Statement intensity and chronological transitions, not BERT
         # Dialogue rows (which contain no intensity).
         rows = await self.neo4j.read_query(
-            """
-            MATCH (s:Statement)
-            WHERE s.end_user_id = $end_user_id AND s.delete_at IS NULL
-              AND s.emotion_type IS NOT NULL AND s.created_at IS NOT NULL
-              AND datetime(s.created_at) >= datetime($start)
-            RETURN s.id AS statement_id, s.emotion_type AS emotion_type,
-                   s.emotion_intensity AS emotion_intensity, s.created_at AS created_at
-            ORDER BY datetime(s.created_at) ASC
-            """,
+            EMOTIONS_IN_RANGE_QUERY,
             end_user_id=end_user_id,
             start=start.isoformat().replace("+00:00", "Z"),
         )
